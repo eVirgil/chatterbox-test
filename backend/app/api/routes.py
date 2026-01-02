@@ -4,7 +4,7 @@ import tempfile
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import JSONResponse
 
-from app.models import TTSRequest, TTSResponse, LanguagesResponse
+from app.models import TTSRequest, TTSResponse, LanguagesResponse, ModelsResponse
 from app.services.tts_service import TTSService
 
 router = APIRouter()
@@ -25,10 +25,16 @@ async def generate_tts(request: TTSRequest):
     Supports emotion control and multilingual text-to-speech.
     """
     try:
+        model_type = request.model_type or "regular"
+        if model_type not in ["regular", "multilingual", "turbo"]:
+            raise HTTPException(status_code=400, detail="model_type must be 'regular', 'multilingual', or 'turbo'")
+        
         audio_bytes, sample_rate = tts_service.generate_speech(
             text=request.text,
+            model_type=model_type,
             language=request.language or "en",
-            emotion_intensity=request.emotion_intensity or 0.5
+            emotion_intensity=request.emotion_intensity or 0.5,
+            cfg_weight=request.cfg_weight or 0.5
         )
         
         # Encode audio to base64
@@ -46,8 +52,10 @@ async def generate_tts(request: TTSRequest):
 @router.post("/tts/generate-with-voice", response_model=TTSResponse)
 async def generate_tts_with_voice(
     text: str = Form(...),
+    model_type: str = Form("regular"),
     language: str = Form("en"),
     emotion_intensity: float = Form(0.5),
+    cfg_weight: float = Form(0.5),
     audio_file: UploadFile = File(...)
 ):
     """
@@ -55,9 +63,15 @@ async def generate_tts_with_voice(
     
     Upload a reference audio file to clone the voice for the generated speech.
     """
-    # Validate emotion_intensity range
+    # Validate model_type
+    if model_type not in ["regular", "multilingual", "turbo"]:
+        raise HTTPException(status_code=400, detail="model_type must be 'regular', 'multilingual', or 'turbo'")
+    
+    # Validate emotion_intensity and cfg_weight ranges
     if not 0.0 <= emotion_intensity <= 1.0:
         raise HTTPException(status_code=400, detail="emotion_intensity must be between 0.0 and 1.0")
+    if not 0.0 <= cfg_weight <= 1.0:
+        raise HTTPException(status_code=400, detail="cfg_weight must be between 0.0 and 1.0")
     try:
         # Validate file type
         if not audio_file.content_type or not audio_file.content_type.startswith('audio/'):
@@ -97,8 +111,10 @@ async def generate_tts_with_voice(
             audio_bytes, sample_rate = tts_service.generate_with_voice_clone(
                 text=text,
                 audio_prompt_path=tmp_path,
+                model_type=model_type,
                 language=language,
-                emotion_intensity=emotion_intensity
+                emotion_intensity=emotion_intensity,
+                cfg_weight=cfg_weight
             )
             
             # Encode audio to base64
@@ -121,11 +137,24 @@ async def generate_tts_with_voice(
 
 
 @router.get("/tts/languages", response_model=LanguagesResponse)
-async def get_languages():
-    """Get list of supported languages."""
+async def get_languages(model_type: str = "multilingual"):
+    """Get list of supported languages for the specified model type."""
     try:
-        languages = tts_service.get_supported_languages()
+        if model_type not in ["regular", "multilingual", "turbo"]:
+            raise HTTPException(status_code=400, detail="model_type must be 'regular', 'multilingual', or 'turbo'")
+        languages = tts_service.get_supported_languages(model_type)
         return LanguagesResponse(languages=languages)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get languages: {str(e)}")
+
+@router.get("/tts/models", response_model=ModelsResponse)
+async def get_models():
+    """Get list of available model types with descriptions."""
+    try:
+        models = tts_service.get_available_models()
+        return ModelsResponse(models=models)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get models: {str(e)}")
 

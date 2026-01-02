@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { getLanguages, generateTTS, generateWithVoice } from '../services/api';
+import { getLanguages, generateTTS, generateWithVoice, getModels } from '../services/api';
 import { VoiceUpload } from './VoiceUpload';
-import type { TTSResponse } from '../types';
+import { AdvancedControls } from './AdvancedControls';
+import type { TTSResponse, ModelInfo } from '../types';
 
 interface TTSFormProps {
   onAudioGenerated: (response: TTSResponse) => void;
@@ -9,25 +10,57 @@ interface TTSFormProps {
 
 export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
   const [text, setText] = useState('');
+  const [modelType, setModelType] = useState('regular');
   const [language, setLanguage] = useState('en');
   const [emotionIntensity, setEmotionIntensity] = useState(0.5);
-  const [languages, setLanguages] = useState<string[]>([]);
+  const [cfgWeight, setCfgWeight] = useState(0.5);
+  const [languages, setLanguages] = useState<string[]>(['en']);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [selectedModel, setSelectedModel] = useState<ModelInfo | null>(null);
   const [voiceFile, setVoiceFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const fetchModels = async () => {
+      try {
+        const response = await getModels();
+        setModels(response.models);
+        const defaultModel = response.models.find(m => m.id === 'regular') || response.models[0];
+        setSelectedModel(defaultModel);
+        setModelType(defaultModel.id);
+      } catch (err) {
+        console.error('Failed to fetch models:', err);
+      }
+    };
+    fetchModels();
+  }, []);
+
+  useEffect(() => {
     const fetchLanguages = async () => {
       try {
-        const response = await getLanguages();
+        const response = await getLanguages(modelType);
         setLanguages(response.languages);
+        // Reset language to first available if current is not available
+        if (!response.languages.includes(language)) {
+          setLanguage(response.languages[0] || 'en');
+        }
       } catch (err) {
         console.error('Failed to fetch languages:', err);
         setLanguages(['en']); // Fallback to English
       }
     };
-    fetchLanguages();
-  }, []);
+    if (modelType) {
+      fetchLanguages();
+    }
+  }, [modelType]);
+
+  useEffect(() => {
+    const model = models.find(m => m.id === modelType);
+    if (model) {
+      setSelectedModel(model);
+    }
+  }, [modelType, models]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,16 +74,20 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
         // Voice cloning
         response = await generateWithVoice(
           text,
+          modelType,
           language,
           emotionIntensity,
+          cfgWeight,
           voiceFile
         );
       } else {
         // Basic TTS
         response = await generateTTS({
           text,
+          model_type: modelType,
           language,
           emotion_intensity: emotionIntensity,
+          cfg_weight: cfgWeight,
         });
       }
 
@@ -74,50 +111,69 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
           onChange={(e) => setText(e.target.value)}
           rows={4}
           className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          placeholder="Enter text to convert to speech..."
+          placeholder={modelType === 'turbo' ? 'Enter text to convert to speech. Use [laugh], [chuckle], [cough] for paralinguistic tags...' : 'Enter text to convert to speech...'}
           required
         />
+        {modelType === 'turbo' && (
+          <p className="text-xs text-gray-600 mt-1">
+            Tip: Use paralinguistic tags like [laugh], [chuckle], [cough] in your text for more expressive speech.
+          </p>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="language" className="block text-sm font-medium mb-2">
-            Language
-          </label>
-          <select
-            id="language"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {languages.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang.toUpperCase()}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="emotion" className="block text-sm font-medium mb-2">
-            Emotion Intensity: {emotionIntensity.toFixed(2)}
-          </label>
-          <input
-            type="range"
-            id="emotion"
-            min="0"
-            max="1"
-            step="0.01"
-            value={emotionIntensity}
-            onChange={(e) => setEmotionIntensity(parseFloat(e.target.value))}
-            className="w-full"
-          />
-          <div className="flex justify-between text-xs text-gray-500 mt-1">
-            <span>Neutral (0.0)</span>
-            <span>Intense (1.0)</span>
-          </div>
-        </div>
+      <div>
+        <label htmlFor="model-type" className="block text-sm font-medium mb-2">
+          Model Type
+        </label>
+        <select
+          id="model-type"
+          value={modelType}
+          onChange={(e) => setModelType(e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {models.map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name}
+            </option>
+          ))}
+        </select>
+        {selectedModel && (
+          <p className="text-xs text-gray-600 mt-1">
+            {selectedModel.description}
+          </p>
+        )}
       </div>
+
+      <div>
+        <label htmlFor="language" className="block text-sm font-medium mb-2">
+          Language
+        </label>
+        <select
+          id="language"
+          value={language}
+          onChange={(e) => setLanguage(e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+          disabled={modelType !== 'multilingual' && languages.length === 1}
+        >
+          {languages.map((lang) => (
+            <option key={lang} value={lang}>
+              {lang.toUpperCase()}
+            </option>
+          ))}
+        </select>
+        {modelType !== 'multilingual' && (
+          <p className="text-xs text-gray-600 mt-1">
+            This model only supports English.
+          </p>
+        )}
+      </div>
+
+      <AdvancedControls
+        emotionIntensity={emotionIntensity}
+        cfgWeight={cfgWeight}
+        onEmotionIntensityChange={setEmotionIntensity}
+        onCfgWeightChange={setCfgWeight}
+      />
 
       <VoiceUpload onFileSelect={setVoiceFile} selectedFile={voiceFile} />
 

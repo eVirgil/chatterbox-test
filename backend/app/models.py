@@ -4,14 +4,18 @@ from typing import Optional
 
 class TTSRequest(BaseModel):
     text: str = Field(..., description="Text to convert to speech")
-    language: Optional[str] = Field(default="en", description="Language code (e.g., 'en', 'es', 'fr')")
-    emotion_intensity: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Emotion intensity (0.0 to 1.0)")
+    model_type: Optional[str] = Field(default="regular", description="Model type: 'regular', 'multilingual', or 'turbo'")
+    language: Optional[str] = Field(default="en", description="Language code (e.g., 'en', 'es', 'fr'). Required for multilingual model.")
+    emotion_intensity: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Emotion intensity/exaggeration (0.0 to 1.0)")
+    cfg_weight: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Classifier-free guidance weight (0.0 to 1.0)")
 
 
 class VoiceCloneRequest(BaseModel):
     text: str = Field(..., description="Text to convert to speech")
-    language: Optional[str] = Field(default="en", description="Language code")
-    emotion_intensity: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Emotion intensity (0.0 to 1.0)")
+    model_type: Optional[str] = Field(default="regular", description="Model type: 'regular', 'multilingual', or 'turbo'")
+    language: Optional[str] = Field(default="en", description="Language code. Required for multilingual model.")
+    emotion_intensity: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Emotion intensity/exaggeration (0.0 to 1.0)")
+    cfg_weight: Optional[float] = Field(default=0.5, ge=0.0, le=1.0, description="Classifier-free guidance weight (0.0 to 1.0)")
 
 
 class TTSResponse(BaseModel):
@@ -22,4 +26,7 @@ class TTSResponse(BaseModel):
 
 class LanguagesResponse(BaseModel):
     languages: list[str] = Field(..., description="List of supported language codes")
+
+class ModelsResponse(BaseModel):
+    models: list[dict] = Field(..., description="List of available model types with descriptions")
 

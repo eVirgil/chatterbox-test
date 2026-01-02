@@ -1,26 +1,53 @@
 import torch
 import numpy as np
 from chatterbox.tts import ChatterboxTTS
+from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+from chatterbox.tts_turbo import ChatterboxTurboTTS
 import soundfile as sf
 import librosa
 import tempfile
 import os
 import time
+from typing import Literal
+
+
+ModelType = Literal["regular", "multilingual", "turbo"]
 
 
 class TTSService:
     def __init__(self):
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
         
-        # Use the recommended initialization method from the documentation
-        self.model = ChatterboxTTS.from_pretrained(device=device)
-        self.device = device
-        # Use the model's sample rate attribute
-        self.sample_rate = self.model.sr
+        # Lazy load models - only load when needed
+        self._models: dict[ModelType, any] = {}
+        self._sample_rates: dict[ModelType, int] = {}
         
         # Create a default audio file for basic generation (when no voice cloning is requested)
         # This provides a reference voice for zero-shot TTS
         self._default_audio_path = self._create_default_audio()
+    
+    def _get_model(self, model_type: ModelType = "regular"):
+        """Get or load the specified model type."""
+        if model_type not in self._models:
+            if model_type == "regular":
+                model = ChatterboxTTS.from_pretrained(device=self.device)
+            elif model_type == "multilingual":
+                model = ChatterboxMultilingualTTS.from_pretrained(device=self.device)
+            elif model_type == "turbo":
+                model = ChatterboxTurboTTS.from_pretrained(device=self.device)
+            else:
+                raise ValueError(f"Unknown model type: {model_type}")
+            
+            self._models[model_type] = model
+            self._sample_rates[model_type] = model.sr
+        
+        return self._models[model_type]
+    
+    def _get_sample_rate(self, model_type: ModelType = "regular") -> int:
+        """Get the sample rate for the specified model type."""
+        if model_type not in self._sample_rates:
+            self._get_model(model_type)  # This will set the sample rate
+        return self._sample_rates[model_type]
     
     def _create_default_audio(self) -> str:
         """Get path to default audio sample for basic TTS generation."""
@@ -43,16 +70,20 @@ class TTSService:
     def generate_speech(
         self,
         text: str,
+        model_type: ModelType = "regular",
         language: str = "en",
-        emotion_intensity: float = 0.5
+        emotion_intensity: float = 0.5,
+        cfg_weight: float = 0.5
     ) -> tuple[bytes, int]:
         """
         Generate speech from text using Chatterbox TTS.
         
         Args:
             text: Text to convert to speech
-            language: Language code (default: "en") - Note: language is auto-detected from text
-            emotion_intensity: Emotion intensity from 0.0 to 1.0 (default: 0.5)
+            model_type: Model type - "regular", "multilingual", or "turbo" (default: "regular")
+            language: Language code (default: "en") - Required for multilingual model
+            emotion_intensity: Emotion intensity/exaggeration from 0.0 to 1.0 (default: 0.5)
+            cfg_weight: Classifier-free guidance weight from 0.0 to 1.0 (default: 0.5)
             
         Returns:
             Tuple of (audio_bytes, sample_rate)
@@ -60,22 +91,39 @@ class TTSService:
         # Validate inputs
         if not text or not text.strip():
             raise ValueError("Text cannot be empty")
+        if model_type not in ["regular", "multilingual", "turbo"]:
+            raise ValueError(f"Invalid model_type: {model_type}. Must be 'regular', 'multilingual', or 'turbo'")
         if not 0.0 <= emotion_intensity <= 1.0:
             raise ValueError("emotion_intensity must be between 0.0 and 1.0")
+        if not 0.0 <= cfg_weight <= 1.0:
+            raise ValueError("cfg_weight must be between 0.0 and 1.0")
         
         try:
-            # For basic generation, use the default audio file for voice cloning
-            # According to docs, basic TTS can work without audio_prompt_path,
-            # but we use a default voice for consistency
+            model = self._get_model(model_type)
+            sample_rate = self._get_sample_rate(model_type)
             exaggeration = emotion_intensity
-            cfg_weight = 0.5  # Default from documentation
             
-            audio = self.model.generate(
-                text,
-                audio_prompt_path=self._default_audio_path,
-                exaggeration=exaggeration,
-                cfg_weight=cfg_weight
-            )
+            # Build generation parameters
+            generate_kwargs = {
+                "exaggeration": exaggeration,
+                "cfg_weight": cfg_weight
+            }
+            
+            # For turbo model, audio_prompt_path is required
+            # For regular and multilingual, we use default audio for consistency
+            if model_type == "turbo":
+                # Turbo model requires audio_prompt_path
+                generate_kwargs["audio_prompt_path"] = self._default_audio_path
+            else:
+                # Regular and multilingual can work without audio_prompt_path,
+                # but we use default for consistency
+                generate_kwargs["audio_prompt_path"] = self._default_audio_path
+            
+            # For multilingual model, add language_id
+            if model_type == "multilingual":
+                generate_kwargs["language_id"] = language
+            
+            audio = model.generate(text, **generate_kwargs)
             
             # Convert numpy array to bytes
             # Write to temporary file first, then read as bytes
@@ -118,7 +166,7 @@ class TTSService:
                 audio = np.clip(audio, -1.0, 1.0)
                 
                 # Write with explicit PCM_16 subtype for maximum compatibility
-                sf.write(tmp_path, audio, self.sample_rate, format='WAV', subtype='PCM_16')
+                sf.write(tmp_path, audio, sample_rate, format='WAV', subtype='PCM_16')
                 
                 # Verify file was written
                 if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
@@ -126,7 +174,7 @@ class TTSService:
                 
                 with open(tmp_path, 'rb') as f:
                     audio_bytes = f.read()
-                return audio_bytes, self.sample_rate
+                return audio_bytes, sample_rate
             finally:
                 # Clean up temporary file
                 if os.path.exists(tmp_path):
@@ -151,8 +199,10 @@ class TTSService:
         
         # Use librosa to load audio - it supports MP3, WAV, OGG, and many other formats
         # librosa automatically converts to mono and handles resampling
+        # Use a default sample rate (24000) for processing - actual model sample rate will be used later
+        default_sr = 24000
         try:
-            audio_data, sample_rate = librosa.load(audio_path, sr=self.sample_rate, mono=True, dtype=np.float32)
+            audio_data, sample_rate = librosa.load(audio_path, sr=default_sr, mono=True, dtype=np.float32)
         except Exception as e:
             raise ValueError(f"Failed to load audio file {audio_path}: {str(e)}")
         
@@ -175,7 +225,7 @@ class TTSService:
         audio_data = np.clip(audio_data, -1.0, 1.0)
         
         # Write the file
-        sf.write(tmp_path, audio_data, self.sample_rate, format='WAV', subtype='PCM_16')
+        sf.write(tmp_path, audio_data, default_sr, format='WAV', subtype='PCM_16')
         
         # Force file system sync to ensure file is fully written (Unix only)
         if hasattr(os, 'sync'):
@@ -208,7 +258,7 @@ class TTSService:
             return tmp_path
         
         # Pad audio with silence to meet minimum duration
-        samples_needed = int(min_duration * self.sample_rate)
+        samples_needed = int(min_duration * default_sr)
         padding_samples = samples_needed - len(audio_data)
         
         if padding_samples > 0:
@@ -227,7 +277,7 @@ class TTSService:
         # Ensure values are in valid range
         audio_data = np.clip(audio_data, -1.0, 1.0)
         
-        sf.write(tmp_path, audio_data, self.sample_rate, format='WAV', subtype='PCM_16')
+        sf.write(tmp_path, audio_data, default_sr, format='WAV', subtype='PCM_16')
         
         # Force file system sync to ensure file is fully written
         if hasattr(os, 'sync'):
@@ -259,8 +309,10 @@ class TTSService:
         self,
         text: str,
         audio_prompt_path: str,
+        model_type: ModelType = "regular",
         language: str = "en",
-        emotion_intensity: float = 0.5
+        emotion_intensity: float = 0.5,
+        cfg_weight: float = 0.5
     ) -> tuple[bytes, int]:
         """
         Generate speech with voice cloning using a reference audio file.
@@ -268,8 +320,10 @@ class TTSService:
         Args:
             text: Text to convert to speech
             audio_prompt_path: Path to reference audio file for voice cloning
-            language: Language code (default: "en") - Note: language is auto-detected from text
-            emotion_intensity: Emotion intensity from 0.0 to 1.0 (default: 0.5)
+            model_type: Model type - "regular", "multilingual", or "turbo" (default: "regular")
+            language: Language code (default: "en") - Required for multilingual model
+            emotion_intensity: Emotion intensity/exaggeration from 0.0 to 1.0 (default: 0.5)
+            cfg_weight: Classifier-free guidance weight from 0.0 to 1.0 (default: 0.5)
             
         Returns:
             Tuple of (audio_bytes, sample_rate)
@@ -279,11 +333,18 @@ class TTSService:
             raise ValueError("Text cannot be empty")
         if not audio_prompt_path or not os.path.exists(audio_prompt_path):
             raise FileNotFoundError(f"Audio file not found: {audio_prompt_path}")
+        if model_type not in ["regular", "multilingual", "turbo"]:
+            raise ValueError(f"Invalid model_type: {model_type}. Must be 'regular', 'multilingual', or 'turbo'")
         if not 0.0 <= emotion_intensity <= 1.0:
             raise ValueError("emotion_intensity must be between 0.0 and 1.0")
+        if not 0.0 <= cfg_weight <= 1.0:
+            raise ValueError("cfg_weight must be between 0.0 and 1.0")
         
         padded_audio_path = None
         try:
+            model = self._get_model(model_type)
+            sample_rate = self._get_sample_rate(model_type)
+            
             # Ensure audio file meets minimum duration requirement
             padded_audio_path = self._ensure_minimum_audio_length(audio_prompt_path)
             
@@ -303,14 +364,19 @@ class TTSService:
             
             # Map emotion_intensity to exaggeration parameter
             exaggeration = emotion_intensity
-            cfg_weight = 0.5  # Default from documentation
             
-            audio = self.model.generate(
-                text,
-                audio_prompt_path=padded_audio_path,
-                exaggeration=exaggeration,
-                cfg_weight=cfg_weight
-            )
+            # Build generation parameters
+            generate_kwargs = {
+                "audio_prompt_path": padded_audio_path,
+                "exaggeration": exaggeration,
+                "cfg_weight": cfg_weight
+            }
+            
+            # For multilingual model, add language_id
+            if model_type == "multilingual":
+                generate_kwargs["language_id"] = language
+            
+            audio = model.generate(text, **generate_kwargs)
             
             # Convert numpy array to bytes
             # Write to temporary file first, then read as bytes
@@ -353,7 +419,7 @@ class TTSService:
                 audio = np.clip(audio, -1.0, 1.0)
                 
                 # Write with explicit PCM_16 subtype for maximum compatibility
-                sf.write(tmp_output_path, audio, self.sample_rate, format='WAV', subtype='PCM_16')
+                sf.write(tmp_output_path, audio, sample_rate, format='WAV', subtype='PCM_16')
                 
                 # Verify file was written
                 if not os.path.exists(tmp_output_path) or os.path.getsize(tmp_output_path) == 0:
@@ -361,7 +427,7 @@ class TTSService:
                 
                 with open(tmp_output_path, 'rb') as f:
                     audio_bytes = f.read()
-                return audio_bytes, self.sample_rate
+                return audio_bytes, sample_rate
             finally:
                 # Clean up temporary output file
                 if os.path.exists(tmp_output_path):
@@ -376,25 +442,72 @@ class TTSService:
                 except:
                     pass
 
-    def get_supported_languages(self) -> list[str]:
+    def get_supported_languages(self, model_type: ModelType = "multilingual") -> list[str]:
         """
-        Get list of supported language codes.
+        Get list of supported language codes for the specified model type.
+        
+        Args:
+            model_type: Model type to get languages for (default: "multilingual")
         
         Returns:
             List of language codes
         """
-        # Common languages supported by Chatterbox TTS
-        # This can be extended based on actual model capabilities
+        if model_type == "multilingual":
+            # All languages supported by Chatterbox Multilingual TTS
+            return [
+                "ar",  # Arabic
+                "da",  # Danish
+                "de",  # German
+                "el",  # Greek
+                "en",  # English
+                "es",  # Spanish
+                "fi",  # Finnish
+                "fr",  # French
+                "he",  # Hebrew
+                "hi",  # Hindi
+                "it",  # Italian
+                "ja",  # Japanese
+                "ko",  # Korean
+                "ms",  # Malay
+                "nl",  # Dutch
+                "no",  # Norwegian
+                "pl",  # Polish
+                "pt",  # Portuguese
+                "ru",  # Russian
+                "sv",  # Swedish
+                "sw",  # Swahili
+                "tr",  # Turkish
+                "zh",  # Chinese
+            ]
+        else:
+            # Regular and Turbo models are English-only
+            return ["en"]
+    
+    def get_available_models(self) -> list[dict]:
+        """
+        Get list of available model types with their descriptions.
+        
+        Returns:
+            List of model information dictionaries
+        """
         return [
-            "en",  # English
-            "es",  # Spanish
-            "fr",  # French
-            "de",  # German
-            "it",  # Italian
-            "pt",  # Portuguese
-            "zh",  # Chinese
-            "ja",  # Japanese
-            "ko",  # Korean
-            "ru",  # Russian
+            {
+                "id": "regular",
+                "name": "Chatterbox (English)",
+                "description": "500M model, English-only, supports CFG & Exaggeration tuning",
+                "languages": ["en"]
+            },
+            {
+                "id": "multilingual",
+                "name": "Chatterbox Multilingual",
+                "description": "500M model, supports 23+ languages, zero-shot cloning",
+                "languages": self.get_supported_languages("multilingual")
+            },
+            {
+                "id": "turbo",
+                "name": "Chatterbox Turbo",
+                "description": "350M model, English-only, faster generation, supports paralinguistic tags",
+                "languages": ["en"]
+            }
         ]
 

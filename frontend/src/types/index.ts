@@ -1,7 +1,9 @@
 export interface TTSRequest {
   text: string;
+  model_type?: string;
   language?: string;
   emotion_intensity?: number;
+  cfg_weight?: number;
 }
 
 export interface TTSResponse {
@@ -12,5 +14,16 @@ export interface TTSResponse {
 
 export interface LanguagesResponse {
   languages: string[];
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description: string;
+  languages: string[];
+}
+
+export interface ModelsResponse {
+  models: ModelInfo[];
 }
 
