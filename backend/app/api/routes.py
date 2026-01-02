@@ -1,7 +1,7 @@
 import base64
 import os
 import tempfile
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import JSONResponse
 
 from app.models import TTSRequest, TTSResponse, LanguagesResponse
@@ -45,9 +45,9 @@ async def generate_tts(request: TTSRequest):
 
 @router.post("/tts/generate-with-voice", response_model=TTSResponse)
 async def generate_tts_with_voice(
-    text: str,
-    language: str = "en",
-    emotion_intensity: float = 0.5,
+    text: str = Form(...),
+    language: str = Form("en"),
+    emotion_intensity: float = Form(0.5),
     audio_file: UploadFile = File(...)
 ):
     """
@@ -55,16 +55,43 @@ async def generate_tts_with_voice(
     
     Upload a reference audio file to clone the voice for the generated speech.
     """
+    # Validate emotion_intensity range
+    if not 0.0 <= emotion_intensity <= 1.0:
+        raise HTTPException(status_code=400, detail="emotion_intensity must be between 0.0 and 1.0")
     try:
         # Validate file type
         if not audio_file.content_type or not audio_file.content_type.startswith('audio/'):
             raise HTTPException(status_code=400, detail="File must be an audio file")
         
-        # Save uploaded file temporarily
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.wav') as tmp_file:
+        # Save uploaded file temporarily with original extension
+        # Determine file extension from content type or filename
+        file_ext = '.wav'  # default
+        if audio_file.filename:
+            _, ext = os.path.splitext(audio_file.filename)
+            if ext:
+                file_ext = ext.lower()
+        elif audio_file.content_type:
+            # Map content types to extensions
+            content_type_map = {
+                'audio/mpeg': '.mp3',
+                'audio/mp3': '.mp3',
+                'audio/wav': '.wav',
+                'audio/wave': '.wav',
+                'audio/x-wav': '.wav',
+                'audio/ogg': '.ogg',
+                'audio/vorbis': '.ogg',
+            }
+            file_ext = content_type_map.get(audio_file.content_type, '.wav')
+        
+        # Save uploaded file temporarily with original extension
+        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=file_ext)
+        tmp_path = tmp_file.name
+        tmp_file.close()  # Close the file so it can be written to properly
+        
+        # Write the content to the file
+        with open(tmp_path, 'wb') as f:
             content = await audio_file.read()
-            tmp_file.write(content)
-            tmp_path = tmp_file.name
+            f.write(content)
         
         try:
             audio_bytes, sample_rate = tts_service.generate_with_voice_clone(
