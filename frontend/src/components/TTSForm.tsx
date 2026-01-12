@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
-import { getLanguages, generateTTS, generateWithVoice, getModels } from '../services/api';
+import { motion, AnimatePresence } from 'framer-motion';
+import { getLanguages, generateTTS, generateWithVoice, getModels, getAudioSampleUrl } from '../services/api';
 import { VoiceUpload } from './VoiceUpload';
+import { AudioSampleSelector } from './AudioSampleSelector';
 import { AdvancedControls } from './AdvancedControls';
 import type { TTSResponse, ModelInfo } from '../types';
 
@@ -18,6 +20,7 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelInfo | null>(null);
   const [voiceFile, setVoiceFile] = useState<File | null>(null);
+  const [selectedSample, setSelectedSample] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,12 +28,18 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
     const fetchModels = async () => {
       try {
         const response = await getModels();
-        setModels(response.models);
-        const defaultModel = response.models.find(m => m.id === 'regular') || response.models[0];
-        setSelectedModel(defaultModel);
-        setModelType(defaultModel.id);
-      } catch (err) {
+        if (response.models && response.models.length > 0) {
+          setModels(response.models);
+          const defaultModel = response.models.find(m => m.id === 'regular') || response.models[0];
+          setSelectedModel(defaultModel);
+          setModelType(defaultModel.id);
+        } else {
+          console.error('No models returned from API');
+          setError('Failed to load models. Please refresh the page.');
+        }
+      } catch (err: any) {
         console.error('Failed to fetch models:', err);
+        setError(err.response?.data?.detail || err.message || 'Failed to load models. Please check if the backend server is running.');
       }
     };
     fetchModels();
@@ -61,6 +70,38 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
       setSelectedModel(model);
     }
   }, [modelType, models]);
+
+  const handleSampleSelect = async (filename: string | null) => {
+    setSelectedSample(filename);
+    
+    // If a sample is selected, fetch it and convert to File
+    if (filename) {
+      // Clear uploaded file when sample is selected
+      setVoiceFile(null);
+      try {
+        const url = getAudioSampleUrl(filename);
+        const response = await fetch(url);
+        const blob = await response.blob();
+        const file = new File([blob], filename, { type: blob.type });
+        setVoiceFile(file);
+      } catch (err) {
+        console.error('Failed to load audio sample:', err);
+        setError('Failed to load selected audio sample');
+        setSelectedSample(null);
+      }
+    } else {
+      // Clear voice file when sample is cleared
+      setVoiceFile(null);
+    }
+  };
+
+  const handleFileSelect = (file: File | null) => {
+    setVoiceFile(file);
+    // Clear selected sample when file is uploaded
+    if (file) {
+      setSelectedSample(null);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,22 +166,30 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
         <label htmlFor="model-type" className="block text-sm font-medium mb-2">
           Model Type
         </label>
-        <select
-          id="model-type"
-          value={modelType}
-          onChange={(e) => setModelType(e.target.value)}
-          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          {models.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.name}
-            </option>
-          ))}
-        </select>
-        {selectedModel && (
-          <p className="text-xs text-gray-600 mt-1">
-            {selectedModel.description}
-          </p>
+        {models.length > 0 ? (
+          <>
+            <select
+              id="model-type"
+              value={modelType}
+              onChange={(e) => setModelType(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+            {selectedModel && (
+              <p className="text-xs text-gray-600 mt-1">
+                {selectedModel.description}
+              </p>
+            )}
+          </>
+        ) : (
+          <div className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-500">
+            Loading models...
+          </div>
         )}
       </div>
 
@@ -175,21 +224,46 @@ export const TTSForm = ({ onAudioGenerated }: TTSFormProps) => {
         onCfgWeightChange={setCfgWeight}
       />
 
-      <VoiceUpload onFileSelect={setVoiceFile} selectedFile={voiceFile} />
+      <AudioSampleSelector 
+        onSampleSelect={handleSampleSelect} 
+        selectedSample={selectedSample} 
+      />
 
-      {error && (
-        <div className="p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-          {error}
+      <div className="relative">
+        <div className="absolute inset-0 flex items-center">
+          <div className="w-full border-t border-gray-300"></div>
         </div>
-      )}
+        <div className="relative flex justify-center text-sm">
+          <span className="px-2 bg-white text-gray-500">Or upload your own</span>
+        </div>
+      </div>
 
-      <button
+      <VoiceUpload onFileSelect={handleFileSelect} selectedFile={voiceFile} />
+
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            className="p-3 bg-red-100 border border-red-400 text-red-700 rounded"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+          >
+            {error}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <motion.button
         type="submit"
         disabled={loading || !text.trim()}
         className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
+        whileHover={{ scale: loading || !text.trim() ? 1 : 1.02 }}
+        whileTap={{ scale: loading || !text.trim() ? 1 : 0.98 }}
+        transition={{ duration: 0.2 }}
       >
         {loading ? 'Generating...' : 'Generate Speech'}
-      </button>
+      </motion.button>
     </form>
   );
 };

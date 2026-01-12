@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 
 interface AdvancedControlsProps {
   emotionIntensity: number;
@@ -16,27 +17,43 @@ export const AdvancedControls = ({
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
-    <div className="border border-gray-300 rounded-md bg-white overflow-hidden">
-      <button
+    <motion.div
+      className="border border-gray-300 rounded-md bg-white overflow-hidden"
+      initial={false}
+      animate={{ borderColor: isExpanded ? 'var(--accent)' : 'var(--border-secondary)' }}
+      transition={{ duration: 0.2 }}
+    >
+      <motion.button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
         className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors text-left"
         style={{ minHeight: 'auto', height: 'auto' }}
+        whileHover={{ backgroundColor: 'var(--bg-secondary)' }}
+        whileTap={{ scale: 0.98 }}
       >
         <span className="flex-1">Advanced Controls</span>
-        <svg
-          className={`flex-shrink-0 w-4 h-4 text-gray-500 transition-transform ml-2 ${isExpanded ? 'transform rotate-180' : ''}`}
+        <motion.svg
+          className="flex-shrink-0 w-4 h-4 text-gray-500 ml-2"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
           style={{ width: '16px', height: '16px', flexShrink: 0 }}
+          animate={{ rotate: isExpanded ? 180 : 0 }}
+          transition={{ duration: 0.3 }}
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
+        </motion.svg>
+      </motion.button>
 
-      {isExpanded && (
-        <div className="px-4 pb-4 pt-2 space-y-4 border-t border-gray-200">
+      <AnimatePresence>
+        {isExpanded && (
+          <motion.div
+            className="px-4 pb-4 pt-2 space-y-4 border-t border-gray-200"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.3 }}
+          >
           <div>
             <label htmlFor="emotion" className="block text-sm font-medium mb-2">
               Emotion Intensity (Exaggeration): {emotionIntensity.toFixed(2)}
@@ -91,9 +108,10 @@ export const AdvancedControls = ({
               <li>For general use: Default values (0.5, 0.5) work well</li>
             </ul>
           </div>
-        </div>
-      )}
-    </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 };
 

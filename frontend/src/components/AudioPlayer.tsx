@@ -1,4 +1,5 @@
 import { useRef, useEffect } from 'react';
+import { motion } from 'framer-motion';
 
 interface AudioPlayerProps {
   audioBase64: string | null;
@@ -29,11 +30,16 @@ export const AudioPlayer = ({ audioBase64, sampleRate = 24000 }: AudioPlayerProp
   }
 
   return (
-    <div className="audio-player">
+    <motion.div
+      className="audio-player"
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.3 }}
+    >
       <audio ref={audioRef} controls className="w-full">
         Your browser does not support the audio element.
       </audio>
-    </div>
+    </motion.div>
   );
 };
 

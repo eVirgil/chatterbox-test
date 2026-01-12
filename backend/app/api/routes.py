@@ -2,9 +2,10 @@ import base64
 import os
 import tempfile
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from pathlib import Path
 
-from app.models import TTSRequest, TTSResponse, LanguagesResponse, ModelsResponse
+from app.models import TTSRequest, TTSResponse, LanguagesResponse, ModelsResponse, AudioSamplesResponse, AudioSample, ModelInfo
 from app.services.tts_service import TTSService
 
 router = APIRouter()
@@ -153,8 +154,82 @@ async def get_languages(model_type: str = "multilingual"):
 async def get_models():
     """Get list of available model types with descriptions."""
     try:
-        models = tts_service.get_available_models()
+        models_data = tts_service.get_available_models()
+        models = [ModelInfo(**model) for model in models_data]
         return ModelsResponse(models=models)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get models: {str(e)}")
+
+
+@router.get("/tts/audio-samples", response_model=AudioSamplesResponse)
+async def get_audio_samples():
+    """Get list of available audio samples from the audio_samples directory."""
+    try:
+        # Get the audio_samples directory path
+        current_dir = Path(__file__).parent.parent
+        audio_samples_dir = current_dir / "audio_samples"
+        
+        if not audio_samples_dir.exists():
+            return AudioSamplesResponse(samples=[])
+        
+        # Get all audio files
+        audio_extensions = {'.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac'}
+        samples = []
+        
+        for file_path in audio_samples_dir.iterdir():
+            if file_path.is_file() and file_path.suffix.lower() in audio_extensions:
+                filename = file_path.name
+                # Create a display name from filename (remove extension, replace underscores with spaces, title case)
+                display_name = file_path.stem.replace('_', ' ').replace('-', ' ').title()
+                
+                samples.append(AudioSample(
+                    filename=filename,
+                    display_name=display_name,
+                    url=f"/api/tts/audio-samples/{filename}"
+                ))
+        
+        # Sort by display name
+        samples.sort(key=lambda x: x.display_name)
+        
+        return AudioSamplesResponse(samples=samples)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get audio samples: {str(e)}")
+
+
+@router.get("/tts/audio-samples/{filename}")
+async def get_audio_sample(filename: str):
+    """Serve an audio sample file for preview."""
+    try:
+        # Security: prevent path traversal
+        if '..' in filename or '/' in filename or '\\' in filename:
+            raise HTTPException(status_code=400, detail="Invalid filename")
+        
+        # Get the audio_samples directory path
+        current_dir = Path(__file__).parent.parent
+        audio_samples_dir = current_dir / "audio_samples"
+        file_path = audio_samples_dir / filename
+        
+        if not file_path.exists() or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Audio sample not found")
+        
+        # Determine media type based on extension
+        media_type_map = {
+            '.wav': 'audio/wav',
+            '.mp3': 'audio/mpeg',
+            '.flac': 'audio/flac',
+            '.ogg': 'audio/ogg',
+            '.m4a': 'audio/mp4',
+            '.aac': 'audio/aac',
+        }
+        media_type = media_type_map.get(file_path.suffix.lower(), 'audio/mpeg')
+        
+        return FileResponse(
+            path=str(file_path),
+            media_type=media_type,
+            filename=filename
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to serve audio sample: {str(e)}")
 

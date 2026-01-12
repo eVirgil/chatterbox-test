@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 
 interface VoiceUploadProps {
   onFileSelect: (file: File | null) => void;
@@ -43,7 +44,7 @@ export const VoiceUpload = ({ onFileSelect, selectedFile }: VoiceUploadProps) =>
       <label className="block text-sm font-medium mb-2">
         Reference Audio for Voice Cloning (Optional)
       </label>
-      <div
+      <motion.div
         className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
           dragActive
             ? 'border-blue-500 bg-blue-50'
@@ -53,6 +54,11 @@ export const VoiceUpload = ({ onFileSelect, selectedFile }: VoiceUploadProps) =>
         onDragLeave={handleDrag}
         onDragOver={handleDrag}
         onDrop={handleDrop}
+        animate={{
+          scale: dragActive ? 1.02 : 1,
+          borderColor: dragActive ? 'var(--accent)' : 'var(--border-secondary)',
+        }}
+        transition={{ duration: 0.2 }}
       >
         <input
           type="file"
@@ -83,15 +89,23 @@ export const VoiceUpload = ({ onFileSelect, selectedFile }: VoiceUploadProps) =>
             )}
           </div>
         </label>
-      </div>
-      {selectedFile && (
-        <button
-          onClick={() => onFileSelect(null)}
-          className="mt-2 text-sm text-red-600 hover:text-red-800"
-        >
-          Remove file
-        </button>
-      )}
+      </motion.div>
+      <AnimatePresence>
+        {selectedFile && (
+          <motion.button
+            onClick={() => onFileSelect(null)}
+            className="mt-2 text-sm text-red-600 hover:text-red-800"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            transition={{ duration: 0.2 }}
+          >
+            Remove file
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

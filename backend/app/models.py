@@ -27,6 +27,21 @@ class TTSResponse(BaseModel):
 class LanguagesResponse(BaseModel):
     languages: list[str] = Field(..., description="List of supported language codes")
 
-class ModelsResponse(BaseModel):
-    models: list[dict] = Field(..., description="List of available model types with descriptions")
+class ModelInfo(BaseModel):
+    id: str = Field(..., description="Model identifier")
+    name: str = Field(..., description="Model display name")
+    description: str = Field(..., description="Model description")
+    languages: list[str] = Field(..., description="List of supported language codes")
 
+class ModelsResponse(BaseModel):
+    models: list[ModelInfo] = Field(..., description="List of available model types with descriptions")
+
+
+class AudioSample(BaseModel):
+    filename: str = Field(..., description="Audio file name")
+    display_name: str = Field(..., description="Display name for the audio sample")
+    url: str = Field(..., description="URL to access the audio file")
+
+
+class AudioSamplesResponse(BaseModel):
+    samples: list[AudioSample] = Field(..., description="List of available audio samples")

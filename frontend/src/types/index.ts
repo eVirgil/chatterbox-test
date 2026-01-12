@@ -27,3 +27,13 @@ export interface ModelsResponse {
   models: ModelInfo[];
 }
 
+export interface AudioSample {
+  filename: string;
+  display_name: string;
+  url: string;
+}
+
+export interface AudioSamplesResponse {
+  samples: AudioSample[];
+}
+
